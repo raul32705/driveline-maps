@@ -35,7 +35,7 @@ jobs:
           python-version: "3.12"
 
       - name: Tools
-        run: pip install osmium==4.* shapely==2.*
+        run: pip install "osmium>=4" "shapely>=2"
 
       - name: Download OpenStreetMap data for Romania (Geofabrik)
         run: |
