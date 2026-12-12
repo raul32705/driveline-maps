@@ -10,7 +10,7 @@ The map of Romania used by the DriveLine navigation app, built from OpenStreetMa
   (Actions → Build the map of Romania → Run workflow).
 - **Contents**: roads with their lanes, turn lanes, speed limits, bridges and tunnels; buildings with
   heights and roof shapes; land cover (forests, fields, parks, water); rivers, railways and guard rails;
-  traffic lights, stop and give-way signs, crossings and street lamps.
+  traffic lights, stop and give-way signs, crossings and street lamps; important places (fuel and charging stations, hospitals, police, fire stations, pharmacies, supermarkets, train and bus stations).
 
 ## License
 
