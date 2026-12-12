@@ -1,0 +1,70 @@
+name: Build the map of Romania
+
+# Builds DriveLine's map of Romania from the latest OpenStreetMap extract and publishes it:
+#   release "romania-YYYYMMDD": the map blocks (*.dlb) and manifest.json
+#   release "romania":          manifest.json only, pointing the app at the newest build
+# Runs on the 1st of every month, by hand (Actions > Build the map of Romania > Run workflow),
+# and when the builder changes.
+
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "0 3 1 * *"
+  push:
+    branches: [main]
+    paths: ["tools/**", ".github/workflows/romania.yml"]
+  pull_request:
+    paths: ["tools/**", ".github/workflows/romania.yml"]
+
+permissions:
+  contents: write
+
+concurrency:
+  group: romania
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 330
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Tools
+        run: pip install "osmium>=4" "shapely>=2"
+
+      - name: Download OpenStreetMap data for Romania (Geofabrik)
+        run: |
+          curl -fsSL --retry 5 -o romania.osm.pbf https://download.geofabrik.de/europe/romania-latest.osm.pbf
+          ls -la romania.osm.pbf
+
+      - name: Build the map blocks
+        run: python tools/build_pack.py romania.osm.pbf out 43.55 20.2 48.3 29.8
+
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -e
+          V=$(python -c "import json;print(json.load(open('out/manifest.json'))['version'])")
+          TAG="romania-$V"
+          python - "$TAG" <<'EOF'
+          import json, sys
+          m = json.load(open('out/manifest.json')); m['tag'] = sys.argv[1]
+          json.dump(m, open('out/manifest.json', 'w'), separators=(',', ':'))
+          EOF
+          gh release delete "$TAG" --yes --cleanup-tag 2>/dev/null || true
+          gh release create "$TAG" --title "Romania map $V" --notes "Map data © OpenStreetMap contributors, available under the Open Database License (ODbL 1.0). Built from the Geofabrik extract of Romania." --latest=false
+          # upload in batches (hundreds of files)
+          ls out/*.dlb | xargs -n 50 gh release upload "$TAG" --clobber
+          gh release upload "$TAG" out/manifest.json --clobber
+          # point the app at this build
+          gh release view romania >/dev/null 2>&1 || gh release create romania --title "Romania map (current)" --notes "manifest.json here names the current build. Map data © OpenStreetMap contributors, ODbL 1.0." --latest
+          gh release upload romania out/manifest.json --clobber
+          # keep the two newest builds
+          gh release list --limit 100 --json tagName --jq '.[].tagName' | grep '^romania-' | sort -r | tail -n +3 | while read t; do gh release delete "$t" --yes --cleanup-tag; done
+          du -sh out; ls out | wc -l
