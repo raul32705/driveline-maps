@@ -1,0 +1,4 @@
+out/
+out.spool/
+*.osm.pbf
+__pycache__/
