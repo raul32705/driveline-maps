@@ -47,6 +47,19 @@ LAND_OK = {
 }
 NODE_HW = {'traffic_signals', 'stop', 'give_way', 'crossing', 'street_lamp', 'speed_camera', 'motorway_junction'}
 NODE_TAGS = {'highway', 'crossing', 'direction', 'traffic_signals:direction', 'maxspeed', 'ref', 'name'}
+# important places: drawn as a pin, and their building is tinted (the app has the same list in build.js)
+POI_TAGS = {'amenity', 'shop', 'healthcare', 'railway', 'public_transport', 'name', 'brand'}
+
+
+def poi_of(t):
+    a, sh = t.get('amenity'), t.get('shop')
+    if a in ('fuel', 'charging_station', 'hospital', 'police', 'fire_station', 'pharmacy', 'bus_station'):
+        return True
+    if t.get('healthcare') == 'hospital' or sh in ('supermarket', 'mall', 'department_store'):
+        return True
+    return t.get('railway') == 'station' and t.get('station') not in ('subway', 'light_rail', 'funicular')
+
+
 LINE = {('waterway', 'river'), ('waterway', 'stream'), ('waterway', 'canal'), ('railway', 'rail'), ('railway', 'light_rail'),
         ('railway', 'tram'), ('barrier', 'guard_rail')}
 LINE_TAGS = {'waterway', 'railway', 'barrier', 'bridge', 'tunnel', 'layer', 'name', 'usage', 'service'}
@@ -128,14 +141,15 @@ class Handler(osmium.SimpleHandler):
 
     def node(self, n):
         hw = n.tags.get('highway')
-        if hw not in NODE_HW or not n.location.valid():
+        poi = hw not in NODE_HW and poi_of(n.tags)
+        if (hw not in NODE_HW and not poi) or not n.location.valid():
             return
         lat, lon = n.location.lat, n.location.lon
         if not self.inside(lat, lon):
             return
         ty, tx = tile_of(lat, lon)
-        self.sp.put(ty, tx, 'n', {'i': n.id, 't': pick(n.tags, NODE_TAGS), 'g': [round(lat * E6), round(lon * E6)]})
-        self.count['nodes'] += 1
+        self.sp.put(ty, tx, 'n', {'i': n.id, 't': pick(n.tags, POI_TAGS if poi else NODE_TAGS), 'g': [round(lat * E6), round(lon * E6)]})
+        self.count['pois' if poi else 'nodes'] += 1
 
     def way(self, w):
         t = w.tags
@@ -161,7 +175,7 @@ class Handler(osmium.SimpleHandler):
             la = sum(p[0] for p in pts[:-1]) / (len(pts) - 1)
             lo = sum(p[1] for p in pts[:-1]) / (len(pts) - 1)
             ty, tx = tile_of(la, lo)
-            self.sp.put(ty, tx, 'w', {'i': w.id, 't': pick(t, BLD_TAGS), 'n': [ids[0], 0], 'c': 1, 'g': enc_coords(pts)})
+            self.sp.put(ty, tx, 'w', {'i': w.id, 't': pick(t, BLD_TAGS | POI_TAGS if poi_of(t) else BLD_TAGS), 'n': [ids[0], 0], 'c': 1, 'g': enc_coords(pts)})
             self.count['buildings'] += 1
         else:
             o_tags = pick(t, LINE_TAGS)
@@ -179,6 +193,8 @@ class Handler(osmium.SimpleHandler):
         t = a.tags
         if 'building' in t:
             return
+        if poi_of(t):
+            self.poi_area(a)
         cls = None
         for k in ('landuse', 'natural', 'leisure', 'amenity', 'waterway'):
             v = t.get(k)
@@ -216,6 +232,31 @@ class Handler(osmium.SimpleHandler):
                 self.count['areas'] += 1
         except (osmium.InvalidLocationError, RuntimeError, ValueError):
             return
+
+
+    def poi_area(self, a):
+        """a place mapped as an area (a fuel station's forecourt, a hospital's grounds): one point inside it"""
+        try:
+            polys = []
+            for outer in a.outer_rings():
+                ring = [(nd.lon, nd.lat) for nd in outer]
+                if len(ring) >= 4:
+                    polys.append(Polygon(ring))
+            if not polys:
+                return
+            big = max(polys, key=lambda p: p.area)
+            if not big.is_valid:
+                big = make_valid(big)
+            pt = big.representative_point()
+        except (osmium.InvalidLocationError, RuntimeError, ValueError):
+            return
+        lat, lon = pt.y, pt.x
+        if not self.inside(lat, lon):
+            return
+        ty, tx = tile_of(lat, lon)
+        # area ids are 2 * way id or 2 * relation id + 1; keep them apart from node ids
+        self.sp.put(ty, tx, 'n', {'i': -1 - a.id, 't': pick(a.tags, POI_TAGS), 'g': [round(lat * E6), round(lon * E6)]})
+        self.count['pois'] += 1
 
 
 def write_blocks(spool_dir, out_dir):
